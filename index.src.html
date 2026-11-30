@@ -9,9 +9,11 @@
 </head>
 <body style="margin:0;padding:0;background:#000;">
 <!--
-  MADEPARTNERS Renewable Energy Market Intelligence — GitHub Pages build (v11 2026-11-26)
+  MADEPARTNERS Renewable Energy Market Intelligence — GitHub Pages build (v12 2026-11-30)
   SOURCE FILE: edit index.src.html, then run `node build.js` — it precompiles the JSX into index.html
   (no Babel in the browser). Never edit the generated index.html by hand.
+  v12: safety fix for status re-checks. A re-check changes a record only when its source is a Google grounding link;
+  addresses typed by the model are shown as suggestions (many do not exist). Source link shows the site name.
   v11: "Projects by state" tile maps for AU/BR on the Dashboard (state parsed from the location text,
   MP Focus / All active toggle, click a state to list it); state filter in the table and the URL (?state=NSW).
   v10: tab, filters, sort and the open project are kept in the URL (?tab=table&country=Australia&p=...),
@@ -295,7 +297,7 @@ function remapStore(obj,canonByKey,merge){
 const STATUS_RANK={"Planning":0,"Pre-tender":1,"Tender Active":2,"Awarded":3,"Under Construction":4};
 const CHECK_FRESH_DAYS=35;
 const EMPTYISH=/^(tbd|tba|none|unknown|n\/a|-|not (specified|known|disclosed|announced|selected)( yet)?)?$/i;
-function applyStatusChecks(list,checks){
+function applyStatusChecks(list,checks,assumeStrong){ // assumeStrong: work out what WOULD change, for the suggestions list
   const latest=new Map();
   (checks||[]).forEach(c=>{if(!c||!c.projectName||!c.statusCheckedAt)return;const k=keyOf(c.projectName);const cur=latest.get(k);if(!cur||String(c.statusCheckedAt)>String(cur.statusCheckedAt))latest.set(k,c);});
   if(!latest.size)return list;
@@ -305,13 +307,14 @@ function applyStatusChecks(list,checks){
     if(!c)return p;
     const age=(Date.now()-Date.parse(c.statusCheckedAt))/864e5;
     const matches=same(c.trackedStatus,p.procurementStatus)&&same(c.trackedStart,p.procurementStart);
-    // only an article-level source (a path after the domain) is trusted enough to change the record;
-    // otherwise the findings are shown as suggestions
-    const strong=/^https?:\/\/[^\/\s]+\.[^\/\s]+\/\S+/.test(String(c.sourceUrl||""));
-    const meta={checkedAt:String(c.statusCheckedAt).slice(0,10),result:c.result||"",evidence:c.evidence||"",sourceUrl:c.sourceUrl||"",fresh:age<=CHECK_FRESH_DAYS,outdated:!matches,strong,applied:{}};
+    // v12: only a Google grounding link (the exact page the search read) is trusted enough to change the record.
+    // Addresses the model typed itself were mostly invented (10 of 15 broken in the 30/11 test), so those
+    // findings are shown as suggestions.
+    const strong=!!assumeStrong||/^https:\/\/vertexaisearch\.cloud\.google\.com\/grounding-api-redirect\/\S{20,}/.test(String(c.sourceUrl||""));
+    const meta={checkedAt:String(c.statusCheckedAt).slice(0,10),result:c.result||"",evidence:c.evidence||"",sourceUrl:c.sourceUrl||"",sourceTitle:c.sourceTitle||"",fresh:age<=CHECK_FRESH_DAYS,outdated:!matches,strong,applied:{}};
     const out={...p,_check:meta};
     if(!matches||c.result!=="changed")return out;
-    if(!strong){const tmp=applyStatusChecks([{...p,_dupNames:[]}],[{...c,sourceUrl:"https://source.check/x"}])[0];meta.suggested=tmp._check.applied;return out;}
+    if(!strong){const tmp=applyStatusChecks([{...p,_dupNames:[]}],[c],true)[0];meta.suggested=tmp._check.applied;return out;}
     const st=c.procurementStatus==="Operational"?"Under Construction":c.procurementStatus; // dashboard has no Operational status
     if(st&&st!==p.procurementStatus&&(st==="Cancelled"||(STATUS_RANK[st]??-1)>(STATUS_RANK[p.procurementStatus]??-1))){meta.applied.procurementStatus=[p.procurementStatus,st];out.procurementStatus=st;}
     const ps=String(c.procurementStart||"").trim().match(/^(Q[1-4]|H[12])\s*(\d{4})$/i);
@@ -328,16 +331,20 @@ function StatusCheckBox({c}){
   const res={"changed":"update found","no change":"no newer information","not found":"nothing found online"}[c.result]||c.result;
   const ch=Object.entries(c.applied||{});
   const url=/^https?:\/\/[^\s]+\.[^\s]+/.test(c.sourceUrl)?c.sourceUrl:"";
+  // v12: Google grounding links (vertexaisearch…/grounding-api-redirect/…) open the exact page the check read;
+  // show the publisher's site instead of the long redirect address.
+  const viaGoogle=/grounding-api-redirect/.test(url);
+  const site=(c.sourceTitle||"").trim()||(url&&!viaGoogle?url.replace(/^https?:\/\/(www\.)?/,"").split("/")[0]:"");
   return <div style={{background:"#0d0d0d",border:"1px solid #2a2a2a",padding:"10px 14px",marginBottom:"16px",fontFamily:F}}>
     <div style={{color:"#d9d9d9",fontWeight:"bold",fontSize:"12px",marginBottom:"6px"}}>Status re-check · {fmtDM(c.checkedAt)}/{String(c.checkedAt).slice(0,4)} · {res}</div>
     {c.outdated&&<div style={{color:"#888",fontSize:"13px",marginBottom:"6px",lineHeight:1.5}}>The weekly scan changed this project after the check, so the check's values are not applied.</div>}
     {ch.map(([k,[a,b]])=><div key={k} style={{fontSize:"13px",color:"#ddd",marginBottom:"3px"}}>{lbl[k]||k}: <span style={{color:"#888",textDecoration:"line-through"}}>{a||"—"}</span> → <span style={{color:C.yellow,fontWeight:"bold"}}>{b}</span></div>)}
     {Object.keys(c.suggested||{}).length>0&&<div style={{fontSize:"13px",color:"#aaa",marginBottom:"4px",lineHeight:1.5}}>
-      <div style={{color:"#888",marginBottom:"3px"}}>Suggested, not applied (no article-level source; confirm and use ✎ Edit fields):</div>
+      <div style={{color:"#888",marginBottom:"3px"}}>Suggested, not applied (no page confirmed by Google search; check and use ✎ Edit fields):</div>
       {Object.entries(c.suggested).map(([k,[a,b]])=><div key={k}>{lbl[k]||k}: {a||"—"} → <span style={{color:"#ddd",fontWeight:"bold"}}>{b}</span></div>)}
     </div>}
     {c.evidence&&<div style={{color:"#888",fontSize:"13px",lineHeight:1.6,marginTop:"4px"}}>{c.evidence}</div>}
-    {url&&<a href={url} target="_blank" rel="noreferrer" style={{color:C.yellow,fontSize:"13px",textDecoration:"none",display:"inline-block",marginTop:"6px"}}>→ Check source</a>}
+    {url&&<a href={url} target="_blank" rel="noreferrer" style={{color:C.yellow,fontSize:"13px",textDecoration:"none",display:"inline-block",marginTop:"6px"}} title={viaGoogle?"Opens the exact page the check read (link via Google search)":url}>→ Check source{site?": "+site:""}</a>}
   </div>;
 }
 function computeChangeStatus(cur, prev){
