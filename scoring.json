@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "asset": {
+    "core": 40,
+    "hv": 30,
+    "other": 10
+  },
+  "window": {
+    "near": 35,
+    "overdue": 20,
+    "ahead12": 28,
+    "ahead18": 18,
+    "far": 8,
+    "past12": 10,
+    "old": 0,
+    "none": 8
+  },
+  "status": {
+    "Tender Active": 25,
+    "Pre-tender": 22,
+    "Awarded": 18,
+    "Planning": 8,
+    "Under Construction": 6,
+    "Other or empty": 5
+  },
+  "lowConfidence": -10,
+  "focusMin": 80,
+  "mediumMin": 60
+}
