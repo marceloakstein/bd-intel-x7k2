@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "merges": [
+    {
+      "into": "Hunter Transmission Project",
+      "names": [
+        "Hunter-Central Coast REZ Transmission"
+      ]
+    },
+    {
+      "into": "Hunter-Central Coast REZ Network Infrastructure Project",
+      "names": [
+        "Hunter-Central Coast REZ Transmission Upgrade",
+        "Hunter-Central Coast Renewable Energy Zone (REZ)"
+      ]
+    }
+  ]
+}
