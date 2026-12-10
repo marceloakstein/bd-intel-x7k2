@@ -9,9 +9,11 @@
 </head>
 <body style="margin:0;padding:0;background:#000;">
 <!--
-  MADEPARTNERS Renewable Energy Market Intelligence — GitHub Pages build (v14 2026-11-30)
+  MADEPARTNERS Renewable Energy Market Intelligence — GitHub Pages build (v15 2026-12-11)
   SOURCE FILE: edit index.src.html, then run `node build.js` — it precompiles the JSX into index.html
   (no Babel in the browser). Never edit the generated index.html by hand.
+  v15: tenderers and awarded EPC/EPCM are separate edit fields; from Awarded on, the table and the panel show only
+  the awarded EPC/EPCM (tenderers stay in the panel as history). Older single-field edits are read by status.
   v14: score goes to 100 (status up to 25); Planning / Pre-tender whose period has ended get fewer window points;
   manual status/date edits count; weights live in scoring.json, edited on the ?settings=1 screen.
   v13: "Score" box in the drawer: how the project's score adds up + the full criteria table (weights unchanged).
@@ -458,14 +460,25 @@ function DetailPanel({project:p,onClose,onPinToggle,onSetOverride,onClearOverrid
   if(!p)return null;
   const [overrideDraft,setOverrideDraft]=React.useState(p._overrideMeta?.status||p.procurementStatus||"");
   const [procStartDraft,setProcStartDraft]=React.useState(p._overrideMeta?.procurementStart||p._aiProcurementStart||"");
-  const [epcDraft,setEpcDraft]=React.useState(p._overrideMeta?.epcContractor||p._aiEpcContractor||"");
+  const er=p._epc||{post:POST_AWARD.includes(p.procurementStatus),shown:epcText(p.epcContractor),awarded:"",tenderers:"",missing:false};
+  const [epcDraft,setEpcDraft]=React.useState(er.awarded||"");
+  const [tendDraft,setTendDraft]=React.useState(er.tenderers||"");
+  const epcField=(label,val,set,role,ph)=><div key={role}>
+    <div style={{color:"#888",fontFamily:F,fontSize:"12px",marginBottom:"4px",letterSpacing:"0.2px"}}>{label}</div>
+    <div style={{display:"flex",gap:"8px",alignItems:"center",flexWrap:"wrap",marginBottom:"10px"}}>
+      <input value={val} onChange={e=>set(e.target.value)} aria-label={label} placeholder={ph} style={{background:"#0d0d0d",color:"#ccc",border:"1px solid #444444",padding:"5px 8px",fontFamily:F,fontSize:"13px",outline:"none",width:"240px",maxWidth:"100%"}}/>
+      <button onClick={()=>onSetEpc&&onSetEpc(p.projectName,val,role)} style={{background:"#444444",color:"#fff",border:"none",padding:"5px 12px",fontFamily:F,fontSize:"12px",cursor:"pointer",fontWeight:"bold",letterSpacing:"0.2px"}}>SAVE</button>
+    </div></div>;
   const [editOpen,setEditOpen]=React.useState(false);
   const fmtCo=(v)=>Array.isArray(v)?v.filter(Boolean).join(", "):(v||"");
   const rows=[
     {label:"Summary",val:p.summary},
     {label:"Asset Types",val:(p.assetTypes||[]).join(", ")},
     {label:"Owner / Developer",val:fmtCo(p.owner)},
-    {label:["Planning","Pre-tender","Tender Active"].includes(p.procurementStatus)?"Tenderer(s)":"EPC Contractor",val:fmtCo(p.epcContractor)},
+    ...(er.post?[
+      {label:"EPC / EPCM",val:er.missing?<span data-epc-missing="1" style={{color:"#ff8a8a"}}>Awarded, but the winning EPC / EPCM is not recorded yet. Add it in ✎ Edit fields.</span>:fmtCo(er.shown)},
+      {label:"Tenderers (before award)",val:er.tenderers?<span style={{color:"#888"}}>{er.tenderers}</span>:""},
+    ]:[{label:"Tenderer(s)",val:fmtCo(er.shown)}]),
     {label:"Financiers / Lenders",val:fmtCo(p.financiers||p.fundingSources)},
     {label:"All Companies",val:(!p.owner&&!p.epcContractor&&!p.financiers)?fmtCo(p.companies):""},
     {label:"MP Services",val:(p.mpServices||[]).join(", ")},
@@ -525,12 +538,9 @@ function DetailPanel({project:p,onClose,onPinToggle,onSetOverride,onClearOverrid
               <button onClick={()=>onSetProcStart&&onSetProcStart(p.projectName,procStartDraft)} style={{background:"#444444",color:"#fff",border:"none",padding:"5px 12px",fontFamily:F,fontSize:"12px",cursor:"pointer",fontWeight:"bold",letterSpacing:"0.2px"}}>SAVE</button>
               {p._overrideMeta?.procurementStart&&<span style={{color:"#9a9a9a",fontFamily:F,fontSize:"12px"}}>✎ {p._overrideMeta.procurementStart}</span>}
             </div>
-            <div style={{color:"#888",fontFamily:F,fontSize:"12px",marginBottom:"4px",letterSpacing:"0.2px"}}>EPC / Tenderer(s)</div>
-            <div style={{display:"flex",gap:"8px",alignItems:"center",flexWrap:"wrap",marginBottom:"10px"}}>
-              <input value={epcDraft} onChange={e=>setEpcDraft(e.target.value)} placeholder="e.g. Transgrid, Fulton Hogan" style={{background:"#0d0d0d",color:"#ccc",border:"1px solid #444444",padding:"5px 8px",fontFamily:F,fontSize:"13px",outline:"none",width:"200px"}}/>
-              <button onClick={()=>onSetEpc&&onSetEpc(p.projectName,epcDraft)} style={{background:"#444444",color:"#fff",border:"none",padding:"5px 12px",fontFamily:F,fontSize:"12px",cursor:"pointer",fontWeight:"bold",letterSpacing:"0.2px"}}>SAVE</button>
-              {p._overrideMeta?.epcContractor&&<span style={{color:"#9a9a9a",fontFamily:F,fontSize:"12px"}}>✎ {p._overrideMeta.epcContractor}</span>}
-            </div>
+            {(er.post?[["Awarded EPC / EPCM",epcDraft,setEpcDraft,"awarded","e.g. UGL & CPB Contractors JV"],["Tenderers (before award)",tendDraft,setTendDraft,"tenderers","e.g. Acciona & Genus / Downer"]]
+              :[["Tenderers",tendDraft,setTendDraft,"tenderers","e.g. Acciona & Genus / Downer"],["Awarded EPC / EPCM",epcDraft,setEpcDraft,"awarded","once the contract is awarded"]]).map(a=>epcField(...a))}
+            <div style={{color:"#666",fontFamily:F,fontSize:"12px",marginBottom:"8px",lineHeight:1.5}}>From Awarded on, the table and this panel show only the awarded EPC / EPCM; the tenderers stay here as history.</div>
             {p._overrideMeta&&<button onClick={()=>onClearOverride&&onClearOverride(p.projectName)} style={{background:"none",color:"#888",border:"1px solid #333",padding:"5px 10px",fontFamily:F,fontSize:"12px",cursor:"pointer",letterSpacing:"0.2px",marginBottom:"6px"}}>CLEAR ALL OVERRIDES</button>}
             <div style={{color:"#555",fontFamily:F,fontSize:"12px",marginTop:"4px",lineHeight:1.5}}>
               {p._overrideMeta?`AI scan: status=${p._aiStatus||"?"}, proc. date=${p._aiProcurementStart||"?"}. Your values take precedence.`:"Use these fields when you have reliable ground-truth information."}
@@ -717,6 +727,24 @@ function ScoreSettings({projects,onSelect}){
 // ("NEXTDC" = "NextDC", "Neoen Australia" = "Neoen"). Label = shortest variant, so a search for it
 // also finds the longer spellings.
 const CO_JUNK=/^(tbd|tba|n\/?a|none|unknown|not specified|not yet|not disclosed|not announced|tenderers?|various|multiple|to be |others?$|private|undisclosed|-+$|—)/i;
+// v15: tenderers vs awarded EPC/EPCM. Your edits keep both: ov.tenderers and ov.epcContractor with
+// ov.epcRole "awarded". Edits saved before v15 used one field; for them the role is inferred: on a
+// project you set to Awarded / Under Construction, a list of 2+ separate bidders is read as tenderers.
+// Scan data is left as it is (post-award lists there are usually several package contractors).
+const POST_AWARD=["Awarded","Under Construction"];
+const epcText=v=>(Array.isArray(v)?v.filter(Boolean).join(", "):String(v||"")).trim();
+const bidderCount=v=>epcText(v).split(/\s+\/\s+|;|,\s+(?![^()]*\))/).map(x=>x.trim()).filter(x=>x&&!EMPTYISH.test(x)).length;
+function epcRoles(p,ov){
+  const post=POST_AWARD.includes(p.procurementStatus),scan=p._aiEpcContractor!==undefined?p._aiEpcContractor:p.epcContractor;
+  let awarded=ov&&ov.epcRole==="awarded"?epcText(ov.epcContractor):"",tenderers=ov?epcText(ov.tenderers):"";
+  const legacy=ov&&ov.epcRole!=="awarded"?epcText(ov.epcContractor):"";
+  if(legacy){if(post&&bidderCount(legacy)<2)awarded=awarded||legacy;else tenderers=tenderers||legacy;}
+  if(post){
+    const shown=awarded||(tenderers?"":epcText(scan));
+    return {post,shown,awarded:shown,tenderers,missing:!shown&&!!tenderers};
+  }
+  return {post,shown:tenderers||awarded||epcText(scan),awarded,tenderers:tenderers||epcText(scan),missing:false};
+}
 function splitCompanies(v){
   let s=Array.isArray(v)?v.join(", "):String(v||"");
   for(let i=0;i<2;i++)s=s.replace(/\([^()]*\)/g,"");
@@ -1173,7 +1201,11 @@ function App(){
   function saveOverrides(no){setOverrides(no);try{localStorage.setItem(OVERRIDE_KEY,JSON.stringify(no));}catch(e){}}
   function setStatusOverride(projectName,status){const k=(projectName||"").toLowerCase();const no={...overrides};no[k]={...(no[k]||{}),status,date:new Date().toISOString().slice(0,10)};saveOverrides(no);}
   function setProcStartOverride(projectName,procStart){const k=(projectName||"").toLowerCase();const no={...overrides};no[k]={...(no[k]||{}),procurementStart:procStart,date:new Date().toISOString().slice(0,10)};saveOverrides(no);}
-  function setEpcOverride(projectName,epc){const k=(projectName||"").toLowerCase();const no={...overrides};no[k]={...(no[k]||{}),epcContractor:epc,date:new Date().toISOString().slice(0,10)};saveOverrides(no);}
+  function setEpcOverride(projectName,epc,role){const k=(projectName||"").toLowerCase();const no={...overrides};const cur={...(no[k]||{})};
+    // v15: role "awarded" → the EPC/EPCM that won; role "tenderers" → the bidder list. An old single-field value moves to the other role.
+    if(role==="tenderers"){if(cur.epcContractor&&cur.epcRole!=="awarded"){cur.epcContractor="";delete cur.epcRole;}cur.tenderers=epc;}
+    else{if(cur.epcContractor&&cur.epcRole!=="awarded"&&!cur.tenderers)cur.tenderers=cur.epcContractor;cur.epcContractor=epc;cur.epcRole="awarded";}
+    no[k]={...cur,date:new Date().toISOString().slice(0,10)};saveOverrides(no);}
   function saveBDRow(projectName,fields){const k=(projectName||"").toLowerCase();const no={...bdData};no[k]={...(no[k]||{}),...fields};setBdData(no);try{localStorage.setItem(BD_KEY,JSON.stringify(no));}catch(e){}}
   function updateSug(projectName,arr){const k=(projectName||"").toLowerCase();const no={...sugData};if(arr&&arr.length)no[k]=arr;else delete no[k];setSugData(no);try{localStorage.setItem(SUG_KEY,JSON.stringify(no));}catch(e){}}
   function canonName(n){const low=(n||"").toLowerCase();const k=keyOf(KEY_ALIASES[low]||low);const p=projects.find(x=>keyOf(x.projectName)===k||(x._dupNames||[]).some(d=>keyOf(d)===k));return p?(p.projectName||"").toLowerCase():low;}
@@ -1225,6 +1257,7 @@ function App(){
     const ov=overrides[(p.projectName||"").toLowerCase()];
     const q={...p,_pinned:isPinned(p),_aiStatus:p.procurementStatus,_aiProcurementStart:p.procurementStart,_aiEpcContractor:p.epcContractor,_overrideMeta:ov||null,procurementStatus:ov?.status||p.procurementStatus,procurementStart:ov?.procurementStart||p.procurementStart,epcContractor:ov?.epcContractor||p.epcContractor};
     if(ov&&(ov.status||ov.procurementStart)){q._score=mpScore(q);q.priority=q._scanPriority||tierOf(q._score);} // v14: edits count
+    const er=epcRoles(q,ov);q.epcContractor=er.shown;q._epc=er; // v15: after award only the awarded EPC/EPCM is shown
     return q;
   });
   const displayed=withPins
@@ -1496,7 +1529,7 @@ function App(){
                           <td onClick={open} style={TD(hl(p,"procurementStatus",{}))}><div style={{display:"flex",alignItems:"center",gap:"4px",flexWrap:"wrap"}}><Badge text={p.procurementStatus} type="status"/><ConfidenceDot confidence={p.statusConfidence}/>{p._overrideMeta&&<OverrideBadge/>}{hasDateStatusMismatch(p)&&<span title={"Equip. proc. date ("+p.procurementStart+") already passed but status is still "+p.procurementStatus+" — verify with source"} style={{color:"#ff5555",fontSize:"11px",fontWeight:"bold",cursor:"help",letterSpacing:"0.3px",fontFamily:F}}>DATE?</span>}{p._check&&p._check.fresh&&!p._check.outdated&&<span title={"Re-checked online on "+p._check.checkedAt+(Object.keys(p._check.applied).length?" — updated":" — "+p._check.result)} style={{color:Object.keys(p._check.applied).length?C.yellow:"#8a8a8a",fontSize:"11px",cursor:"help",fontFamily:F,whiteSpace:"nowrap"}}>✓ checked {fmtDM(p._check.checkedAt)}</span>}</div></td>
                           <td onClick={open} style={TD(hl(p,"capacityMW",{color:C.yellow,whiteSpace:"nowrap",textAlign:"center",fontWeight:"bold",fontSize:"13px"}))}>{p.capacityMW?Number(p.capacityMW).toLocaleString():"—"}</td>
                           <td onClick={open} style={TD({color:"#ccc",fontSize:"13px",whiteSpace:"normal",overflowWrap:"break-word"})}>{(p.assetTypes||[]).join(", ")}</td>
-                          {[[coList(p.owner)||(p.companies&&!p.epcContractor&&!p.financiers?coList(p.companies):"")||"—","#ddd"],[coList(p.epcContractor)||coList(p.companies)||"—","#ccc"]].map(([txt,col],j)=>
+                          {[[coList(p.owner)||(p.companies&&!p.epcContractor&&!p.financiers?coList(p.companies):"")||"—","#ddd"],p._epc&&p._epc.missing?["Awarded · EPC not recorded","#888"]:[coList(p.epcContractor)||coList(p.companies)||"—","#ccc"]].map(([txt,col],j)=>
                             <td key={j} onClick={open} style={TD({color:col,fontSize:"13px",whiteSpace:"normal",overflowWrap:"break-word"})}><div title={txt.length>40?txt:undefined} style={{display:"-webkit-box",WebkitLineClamp:2,WebkitBoxOrient:"vertical",overflow:"hidden",lineHeight:1.4}}>{txt}</div></td>)}
                         </tr>
                       );
