@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "projects": [
+    {
+      "projectName": "Sandy Creek Solar Farm and BESS",
+      "country": "Australia",
+      "location": "25 km SW of Dunedoo, NSW (Central-West Orana REZ)",
+      "owner": "Lightsource bp",
+      "assetTypes": [
+        "Solar PV",
+        "BESS",
+        "REZ"
+      ],
+      "procurementStatus": "Tender Active",
+      "procurementStart": "Q2 2027",
+      "capacityMW": 750,
+      "sourceUrl": "https://lightsourcebp.com/project/sandy-creek-solar-farm",
+      "summary": "750 MWac (857 MWdc) solar with a 700 MW / 2,800 MWh (4-hour) battery in the Central-West Orana REZ. EIS submitted May 2024, federal approval March 2024, CIS Tender Round 1 (Dec 2024), EnergyCo access rights (May 2025). Per the AIP Plan summary (July 2026, as reported): EPC engagement from Sep 2026, EPC award expected Q2 2027, site works Q4 2027, completion Feb 2031. EPC not named yet.",
+      "addedAt": "2026-12-11"
+    }
+  ]
+}
