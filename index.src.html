@@ -9,9 +9,11 @@
 </head>
 <body style="margin:0;padding:0;background:#000;">
 <!--
-  MADEPARTNERS Renewable Energy Market Intelligence — GitHub Pages build (v16 2026-12-11)
+  MADEPARTNERS Renewable Energy Market Intelligence — GitHub Pages build (v17 2026-12-11)
   SOURCE FILE: edit index.src.html, then run `node build.js` — it precompiles the JSX into index.html
   (no Babel in the browser). Never edit the generated index.html by hand.
+  v17: add projects by hand (manual-projects.json, "+ Add project"); possible duplicates are flagged while you
+  type and afterwards, with a side-by-side comparison and "Merge them" / "Not the same" (aliases.json notSame).
   v16: manual merges of duplicate projects (aliases.json): "Same project as…" in the project panel and a
   "Merged projects" list on the ?settings=1 screen; published by pasting on GitHub.
   v15: tenderers and awarded EPC/EPCM are separate edit fields; from Awarded on, the table and the panel show only
@@ -261,7 +263,9 @@ function checkAliases(o){
     if(keys.some(k=>seen.has(k))){errors.push("\""+([into,...names].find(n=>seen.has(keyOf(n))))+"\" is in two merges");return;}
     keys.forEach(k=>seen.set(k,i));merges.push({into,names:names.filter(n=>keyOf(n)!==keyOf(into))});
   });
-  return {cfg:errors.length?null:{version:1,merges},errors};
+  // v17: "notSame" — pairs you marked as different projects, so they stop being flagged as possible duplicates
+  const notSame=Array.isArray(o.notSame)?o.notSame.filter(x=>Array.isArray(x)&&x.length===2&&x.every(n=>typeof n==="string"&&n.trim())).map(x=>x.map(n=>n.trim())):[];
+  return {cfg:errors.length?null:{version:1,merges,notSame},errors};
 }
 function applyAliases(list,cfg){
   const target=new Map();
@@ -291,7 +295,7 @@ function addMerge(cfg,keep,names){
   (cfg.merges||[]).forEach(m=>{([m.into,...m.names].some(n=>all.has(keyOf(n)))?touched:rest).push(m);});
   const pool=[...names];touched.forEach(m=>pool.push(m.into,...m.names));
   const uniq=[];pool.forEach(n=>{if(keyOf(n)!==keyOf(keep)&&!uniq.some(u=>keyOf(u)===keyOf(n)))uniq.push(n);});
-  return {version:1,merges:[...rest,{into:keep,names:uniq}]};
+  return {version:1,merges:[...rest,{into:keep,names:uniq}],notSame:cfg.notSame||[]};
 }
 // Copy-and-open-GitHub box shared by the merge tools.
 function PublishBox({json,url,ready,idle,file}){
@@ -331,6 +335,135 @@ function MergeBox({p,all,onClose}){
     <button onClick={onClose} style={{marginTop:"10px",marginLeft:other?"8px":0,background:"none",border:"1px solid #333",color:"#bbb",padding:"4px 10px",fontFamily:F,fontSize:"12px",cursor:"pointer"}}>Close</button>
   </div>;
 }
+// v17: projects you add by hand (manual-projects.json), published like the weights and merges.
+// They are never merged automatically: a project that looks like an existing one is flagged as a
+// possible duplicate, with a side-by-side comparison and "Merge them" / "Not the same".
+const MANUAL_URL="manual-projects.json";
+const MANUAL_EDIT_URL="https://github.com/marceloakstein/bd-intel-x7k2/edit/main/manual-projects.json";
+const MANUAL_STATUSES=["Planning","Pre-tender","Tender Active","Awarded","Under Construction","Cancelled"];
+const MANUAL_ASSETS=["Solar PV","Wind","BESS","Pumped Hydro","Hydrogen","HV Transmission","Substation","Data Centre","REZ","Other"];
+let MANUAL={version:1,projects:[]},MANUAL_NOTE="";
+function checkManual(o){
+  if(!o||typeof o!=="object"||!Array.isArray(o.projects))return {cfg:null,errors:["it needs a \"projects\" list"]};
+  const errors=[],seen=new Set();
+  o.projects.forEach((p,i)=>{
+    const n=p&&typeof p.projectName==="string"?p.projectName.trim():"";const at="project "+(i+1)+(n?" ("+n+")":"");
+    if(!n)errors.push(at+": needs a name");else if(seen.has(keyOf(n)))errors.push(at+": the name is used twice");else seen.add(keyOf(n));
+    if(!["Australia","Brazil"].includes(p&&p.country))errors.push(at+": country must be Australia or Brazil");
+    ["location","owner"].forEach(k=>{if(!(p&&typeof p[k]==="string"&&p[k].trim()))errors.push(at+": needs "+k);});
+    if(!(p&&Array.isArray(p.assetTypes)&&p.assetTypes.length))errors.push(at+": needs at least one asset type");
+    if(!MANUAL_STATUSES.includes(p&&p.procurementStatus))errors.push(at+": unknown status");
+  });
+  return {cfg:errors.length?null:{version:1,projects:o.projects},errors};
+}
+// The record the rest of the dashboard sees.
+function manualRecord(m){
+  const post=POST_AWARD.includes(m.procurementStatus);
+  return {...m,capacityMW:Number(m.capacityMW)||0,epcContractor:post?(m.epcContractor||""):(m.tenderers||m.epcContractor||""),
+    statusConfidence:m.statusConfidence||"medium",_manual:true};
+}
+// Possible duplicates: same country and at least one distinctive name word in common, plus owner / place / size hints.
+const DUP_GENERIC=new Set(("solar farm wind bess battery energy storage project projects hub park renewable renewables power station plant system hybrid zone rez stage phase the and for with near north south east west new de da do das dos e parque usina complexo eolico solar "+
+  "transmission line lines link interconnector upgrade upgrades expansion network infrastructure substation substations switching data centre center centres centers campus offshore onshore green clean gas thermal hydro pumped "+
+  "central western eastern northern southern coast coastal grid connection scheme access program programme auction lot lots tender various multiple").split(" "));
+// Landscape words ("Sandy Creek" vs "Bowmans Creek") and states/regions ("NSW") say nothing on their own.
+const DUP_PLACE=new Set("creek river hill hills valley lake mount mountain range ridge plains plain bay point flat flats gully island springs spring gap downs lagoon beach heights park forest".split(" "));
+const DUP_REGION=new Set("nsw qld vic tas act australia new wales queensland victoria tasmania western northern territory brazil brasil region regions central upper lower coast state estado near south north east west".split(" "));
+const DUP_CITY=new Set("sydney melbourne brisbane perth adelaide hobart darwin canberra paulo rio janeiro fortaleza salvador recife curitiba porto alegre belo horizonte hydrogen".split(" "));
+function dupTokens(s){return deacc(s).split(/[^a-z0-9]+/).filter(w=>w.length>=3&&!/^\d+$/.test(w)&&!DUP_GENERIC.has(w)&&!DUP_PLACE.has(w));}
+// name words: no states, regions or big cities (those count only as "same area")
+function dupWords(s,drop){return new Set(dupTokens(s).filter(w=>!DUP_REGION.has(w)&&!DUP_CITY.has(w)&&!(drop&&drop.has(w))));}
+function dupPlace(s){return new Set(dupTokens(s).filter(w=>!DUP_REGION.has(w)&&!["rez","zone","renewable","energy","hydrogen"].includes(w)));}
+function dupCandidates(rec,list,notSame,n){
+  const ownerWords=dupWords(epcText(rec.owner)),nameW=dupWords(rec.projectName,ownerWords),locW=dupPlace(rec.location);
+  const ns=new Set((notSame||[]).filter(x=>x.some(y=>keyOf(y)===keyOf(rec.projectName))).flat().map(keyOf));
+  const out=[];
+  list.forEach(p=>{
+    if(p===rec||keyOf(p.projectName)===keyOf(rec.projectName)&&p._manual===rec._manual)return;
+    if(ns.has(keyOf(p.projectName))||(p.country&&rec.country&&p.country!==rec.country))return;
+    const pw=dupWords(p.projectName,dupWords(epcText(p.owner))),shared=[...nameW].filter(w=>pw.has(w));
+    const sameKey=keyOf(p.projectName)===keyOf(rec.projectName);
+    const ownerHit=(()=>{const a=splitCompanies(rec.owner).map(coKey),b=splitCompanies(p.owner).map(coKey);return a.some(x=>x&&b.some(y=>y&&(x===y||x.startsWith(y)||y.startsWith(x))));})();
+    const pl=dupPlace(p.location),locHit=[...locW].some(w=>pl.has(w));
+    const mwHit=Number(rec.capacityMW)>0&&Number(p.capacityMW)>0&&Math.abs(rec.capacityMW-p.capacityMW)/Math.max(rec.capacityMW,p.capacityMW)<=0.25;
+    const score=shared.length*2+(ownerHit?2:0)+(locHit?1:0)+(mwHit?1:0);
+    if(sameKey||(shared.length&&score>=3)||(ownerHit&&locHit&&mwHit))out.push({p,score:sameKey?99:score,why:[sameKey?"same name":shared.length?"name: "+shared.join(", "):"",ownerHit?"same owner":"",locHit?"same area":"",mwHit?"similar MW":""].filter(Boolean)});
+  });
+  return out.sort((a,b)=>b.score-a.score).slice(0,n||5);
+}
+// Side-by-side comparison of a project and a possible duplicate, with Merge / Not the same.
+function DupCompare({p,q,why}){
+  const [act,setAct]=React.useState("");const [keep,setKeep]=React.useState(p._manual?"this":"other");
+  const rows=[["Name",x=>x.projectName],["Source",x=>x._manual?"Added by you":"Weekly scan"],["Owner",x=>epcText(x.owner)],["Location",x=>x.location],["Status",x=>x.procurementStatus],["Equip. procurement",x=>x.procurementStart],["MW",x=>x.capacityMW?Number(x.capacityMW).toLocaleString():""],["Value",x=>x.projectValue],["EPC / tenderers",x=>epcText(x.epcContractor)],["Asset types",x=>(x.assetTypes||[]).join(", ")],["Source link",x=>x.sourceUrl]];
+  const keepName=keep==="this"?p.projectName:q.projectName,other=keep==="this"?q.projectName:p.projectName;
+  const cfg=act==="merge"?addMerge(ALIASES,keepName,[other]):act==="different"?{...ALIASES,notSame:[...(ALIASES.notSame||[]),[p.projectName,q.projectName]]}:null;
+  const cell={padding:"4px 6px",borderTop:"1px solid "+C.border,verticalAlign:"top",fontSize:"12px",lineHeight:1.4,overflowWrap:"anywhere"};
+  const btn=on=>({background:on?C.yellow:"none",color:on?C.black:"#ddd",border:"1px solid "+(on?C.yellow:"#444"),padding:"4px 10px",fontFamily:F,fontSize:"12px",cursor:"pointer",fontWeight:on?700:400});
+  return <div data-dupcompare="1" style={{border:"1px solid #6b4f12",background:"#120e04",padding:"10px 12px",marginBottom:"12px",fontFamily:F}}>
+    <div style={{color:C.yellow,fontSize:"12px",fontWeight:"bold",marginBottom:"6px"}}>Possible duplicate · {why.join(" · ")}</div>
+    <table style={{width:"100%",borderCollapse:"collapse",tableLayout:"fixed"}}><thead><tr><th style={{...cell,width:"28%",textAlign:"left",color:"#777",borderTop:"none"}}></th><th style={{...cell,textAlign:"left",color:"#ddd",borderTop:"none"}}>This project</th><th style={{...cell,textAlign:"left",color:"#ddd",borderTop:"none"}}>Possible duplicate</th></tr></thead>
+      <tbody>{rows.map(([l,f])=>{const a=f(p)||"—",b=f(q)||"—";const diff=String(a).toLowerCase()!==String(b).toLowerCase();return <tr key={l}><td style={{...cell,color:"#888"}}>{l}</td><td style={{...cell,color:diff?"#fff":"#999"}}>{a}</td><td style={{...cell,color:diff?"#fff":"#999"}}>{b}</td></tr>;})}</tbody></table>
+    <div style={{display:"flex",gap:"8px",flexWrap:"wrap",marginTop:"10px"}}>
+      <button onClick={()=>setAct(act==="merge"?"":"merge")} style={btn(act==="merge")}>Merge them</button>
+      <button onClick={()=>setAct(act==="different"?"":"different")} style={btn(act==="different")}>Not the same</button>
+    </div>
+    {act==="merge"&&<div style={{marginTop:"10px"}}>
+      <div style={{fontSize:"12px",color:"#bbb",marginBottom:"4px"}}>Name to keep (its data wins; the other only fills empty fields):</div>
+      {[["this",p.projectName],["other",q.projectName]].map(([v,l])=><label key={v} style={{display:"flex",gap:"6px",fontSize:"13px",color:"#ccc",padding:"2px 0",cursor:"pointer"}}><input type="radio" checked={keep===v} onChange={()=>setKeep(v)} style={{accentColor:C.yellow}}/>{l}</label>)}
+    </div>}
+    {cfg&&<div style={{marginTop:"10px"}}><PublishBox json={JSON.stringify(cfg,null,2)+"\n"} url={ALIASES_EDIT_URL} ready={true} file="aliases.json"/></div>}
+  </div>;
+}
+// Add or edit a project by hand. Possible duplicates show up while you type.
+function ManualProjectForm({all,initial,onClose}){
+  const blank={projectName:"",country:"Australia",location:"",owner:"",assetTypes:[],procurementStatus:"Planning",procurementStart:"",capacityMW:"",projectValue:"",tenderers:"",epcContractor:"",sourceUrl:"",summary:""};
+  const [f,setF]=React.useState(()=>({...blank,...(initial||{}),capacityMW:initial&&initial.capacityMW?String(initial.capacityMW):""}));
+  const [confirmDup,setConfirmDup]=React.useState(false);
+  const set=(k,v)=>{setConfirmDup(false);setF(x=>({...x,[k]:v}));};
+  const clean={...f,projectName:f.projectName.trim(),location:f.location.trim(),owner:f.owner.trim()};
+  const missing=[["projectName","name"],["location","location"],["owner","owner"]].filter(([k])=>!clean[k]).map(([,l])=>l).concat(clean.assetTypes.length?[]:["asset type"]);
+  const others=(MANUAL.projects||[]).filter(m=>!initial||keyOf(m.projectName)!==keyOf(initial.projectName));
+  const nameTaken=clean.projectName&&others.some(m=>keyOf(m.projectName)===keyOf(clean.projectName));
+  const mwBad=f.capacityMW.trim()&&!(Number(f.capacityMW)>0);
+  const dups=clean.projectName.length>=3?dupCandidates({...clean,capacityMW:Number(f.capacityMW)||0,_manual:true},all.filter(p=>!initial||keyOf(p.projectName)!==keyOf(initial.projectName)),ALIASES.notSame,5):[];
+  const rec=()=>{const r={projectName:clean.projectName,country:f.country,location:clean.location,owner:clean.owner,assetTypes:f.assetTypes,procurementStatus:f.procurementStatus};
+    [["procurementStart",f.procurementStart],["projectValue",f.projectValue],["tenderers",f.tenderers],["epcContractor",f.epcContractor],["sourceUrl",f.sourceUrl],["summary",f.summary]].forEach(([k,v])=>{if(String(v||"").trim())r[k]=String(v).trim();});
+    if(Number(f.capacityMW)>0)r.capacityMW=Number(f.capacityMW);r.addedAt=(initial&&initial.addedAt)||new Date().toISOString().slice(0,10);return r;};
+  const ok=!missing.length&&!nameTaken&&!mwBad&&(!dups.length||confirmDup);
+  const json=ok?JSON.stringify({version:1,projects:[...others,rec()]},null,2)+"\n":"";
+  const inp={width:"100%",boxSizing:"border-box",background:"#0b0b0b",color:"#fff",border:"1px solid #444",padding:"6px 8px",fontFamily:F,fontSize:"13px"};
+  const fld=(k,label,req,ph,area)=><label key={k} style={{display:"block",marginBottom:"10px"}}><span style={{display:"block",color:"#aaa",fontSize:"12px",marginBottom:"3px"}}>{label}{req?" *":""}</span>
+    {area?<textarea value={f[k]} onChange={e=>set(k,e.target.value)} rows={3} placeholder={ph} style={inp}/>:<input value={f[k]} onChange={e=>set(k,e.target.value)} placeholder={ph} aria-label={label} style={inp}/>}</label>;
+  const sel=(k,label,opts)=><label key={k} style={{display:"block",marginBottom:"10px"}}><span style={{display:"block",color:"#aaa",fontSize:"12px",marginBottom:"3px"}}>{label} *</span><select value={f[k]} onChange={e=>set(k,e.target.value)} aria-label={label} style={inp}>{opts.map(o=><option key={o}>{o}</option>)}</select></label>;
+  return <div data-manualform="1" style={{fontFamily:F}}>
+    <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(260px,100%),1fr))",gap:"0 18px"}}>
+      <div>{fld("projectName","Project name",true,"e.g. Sandy Creek Solar Farm and BESS")}
+        {nameTaken&&<div style={{color:"#ff8a8a",fontSize:"12px",margin:"-6px 0 8px"}}>You already added a project with this name.</div>}
+        {sel("country","Country",["Australia","Brazil"])}{fld("location","Location",true,"town / region, state")}{fld("owner","Owner / developer",true,"")}</div>
+      <div><div style={{color:"#aaa",fontSize:"12px",marginBottom:"3px"}}>Asset types *</div>
+        <div style={{display:"flex",flexWrap:"wrap",gap:"4px 12px",marginBottom:"10px"}}>{MANUAL_ASSETS.map(a=><label key={a} style={{fontSize:"13px",color:"#ccc",display:"flex",gap:"5px",alignItems:"center",cursor:"pointer"}}><input type="checkbox" checked={f.assetTypes.includes(a)} onChange={()=>set("assetTypes",f.assetTypes.includes(a)?f.assetTypes.filter(x=>x!==a):[...f.assetTypes,a])} style={{accentColor:C.yellow}}/>{a}</label>)}</div>
+        {sel("procurementStatus","Status",MANUAL_STATUSES)}{fld("procurementStart","Equip. procurement",false,"Q2 2027 or H1 2027")}{fld("capacityMW","Capacity (MW)",false,"")}
+        {mwBad&&<div style={{color:"#ff8a8a",fontSize:"12px",margin:"-6px 0 8px"}}>Use a number, e.g. 750.</div>}</div>
+      <div>{fld("projectValue","Project value",false,"e.g. AUD 1.2 billion")}{fld("tenderers","Tenderers",false,"")}{fld("epcContractor","Awarded EPC / EPCM",false,"once awarded")}{fld("sourceUrl","Source link",false,"https://…")}</div>
+    </div>
+    {fld("summary","Summary",false,"scope, key dates, what MP could do",true)}
+    {dups.length>0&&<div data-dupwarn="1" style={{border:"1px solid #6b4f12",background:"#120e04",padding:"10px 12px",marginBottom:"10px"}}>
+      <div style={{color:C.yellow,fontSize:"13px",fontWeight:"bold",marginBottom:"6px"}}>This may already exist:</div>
+      {dups.map(d=><div key={d.p.projectName} style={{fontSize:"13px",color:"#ddd",padding:"3px 0"}}>{d.p.projectName}<span style={{color:"#888"}}> · {d.p.owner?epcText(d.p.owner):"—"} · {d.p.location} · {d.why.join(", ")}{d.p._manual?" · added by you":""}</span></div>)}
+      <label style={{display:"flex",gap:"6px",alignItems:"center",fontSize:"13px",color:"#ccc",marginTop:"8px",cursor:"pointer"}}><input type="checkbox" checked={confirmDup} onChange={e=>setConfirmDup(e.target.checked)} style={{accentColor:C.yellow}}/>It is a different project, add it anyway (it will show as a possible duplicate until you merge it or mark it as not the same)</label>
+    </div>}
+    {missing.length>0&&<div style={{color:"#888",fontSize:"12px",marginBottom:"8px"}}>Still needed: {missing.join(", ")}.</div>}
+    <PublishBox json={json} url={MANUAL_EDIT_URL} ready={ok} idle={missing.length||nameTaken||mwBad?"Fill in the required fields":"Confirm the possible duplicate first"} file="manual-projects.json"/>
+    {onClose&&<button onClick={onClose} style={{marginTop:"10px",background:"none",border:"1px solid #333",color:"#bbb",padding:"4px 10px",fontFamily:F,fontSize:"12px",cursor:"pointer"}}>Close</button>}
+  </div>;
+}
+// Remove a project you added.
+function ManualRemove({p}){
+  const json=JSON.stringify({version:1,projects:(MANUAL.projects||[]).filter(m=>keyOf(m.projectName)!==keyOf(p.projectName))},null,2)+"\n";
+  return <PublishBox json={json} url={MANUAL_EDIT_URL} ready={true} file="manual-projects.json"/>;
+}
+function ManualBadge(){return <span title="Added by you (manual-projects.json), not found by the scan" style={{background:"#0d1a14",color:"#7fd1a6",border:"1px solid #2f6b4d",padding:"1px 5px",fontSize:"11px",fontWeight:"bold",fontFamily:F,letterSpacing:"0.2px",whiteSpace:"nowrap"}}>MANUAL</span>;}
+function DupBadge(){return <span title="Looks like another project in the list — open it to compare" style={{background:"#120e04",color:C.yellow,border:"1px solid #6b4f12",padding:"1px 5px",fontSize:"11px",fontWeight:"bold",fontFamily:F,letterSpacing:"0.2px",whiteSpace:"nowrap"}}>POSSIBLE DUPLICATE</span>;}
 // Settings: the published merges, with remove.
 function MergeSettings(){
   const [cfg,setCfg]=React.useState(ALIASES);
@@ -562,6 +695,7 @@ const SectionLabel=({children})=><div style={{fontFamily:F,fontSize:"13px",color
 function DetailPanel({project:p,onClose,onPinToggle,onSetOverride,onClearOverride,onSetProcStart,onSetEpc,related,onOpenRelated,onSearchCompany,allProjects}){
   if(!p)return null;
   const [mergeOpen,setMergeOpen]=React.useState(false);
+  const [manualMode,setManualMode]=React.useState("");
   const [overrideDraft,setOverrideDraft]=React.useState(p._overrideMeta?.status||p.procurementStatus||"");
   const [procStartDraft,setProcStartDraft]=React.useState(p._overrideMeta?.procurementStart||p._aiProcurementStart||"");
   const er=p._epc||{post:POST_AWARD.includes(p.procurementStatus),shown:epcText(p.epcContractor),awarded:"",tenderers:"",missing:false};
@@ -613,6 +747,14 @@ function DetailPanel({project:p,onClose,onPinToggle,onSetOverride,onClearOverrid
       <div style={{display:"grid",gridTemplateColumns:"1fr",gap:0}}>
         <div style={{padding:"20px",borderBottom:"1px solid "+C.border}}>
           {mergeOpen&&allProjects&&<div style={{marginBottom:"16px"}}><MergeBox p={p} all={allProjects} onClose={()=>setMergeOpen(false)}/></div>}
+          {allProjects&&(p._possibleDups||[]).map(d=>{const q=allProjects.find(x=>x.projectName===d.name);return q?<DupCompare key={d.name} p={p} q={q} why={d.why}/>:null;})}
+          {p._manual&&<div style={{background:"#0d1a14",border:"1px solid #2f6b4d",padding:"10px 12px",marginBottom:"16px"}}>
+            <div style={{display:"flex",gap:"8px",alignItems:"center",flexWrap:"wrap"}}><ManualBadge/><span style={{color:"#9fc9b3",fontSize:"12px"}}>Added by you{p.addedAt?" on "+p.addedAt:""}.</span>
+              <button onClick={()=>setManualMode(m=>m==="edit"?"":"edit")} style={{background:"none",border:"1px solid #2f6b4d",color:"#cfe",padding:"3px 10px",fontFamily:F,fontSize:"12px",cursor:"pointer"}}>Edit this project</button>
+              <button onClick={()=>setManualMode(m=>m==="remove"?"":"remove")} style={{background:"none",border:"1px solid #2f6b4d",color:"#cfe",padding:"3px 10px",fontFamily:F,fontSize:"12px",cursor:"pointer"}}>Remove</button></div>
+            {manualMode==="edit"&&<div style={{marginTop:"10px"}}><ManualProjectForm all={allProjects||[]} initial={(MANUAL.projects||[]).find(m=>keyOf(m.projectName)===keyOf(p.projectName))||p} onClose={()=>setManualMode("")}/></div>}
+            {manualMode==="remove"&&<div style={{marginTop:"10px"}}><ManualRemove p={p}/></div>}
+          </div>}
           <div style={{display:"flex",gap:"8px",flexWrap:"wrap",marginBottom:"16px",alignItems:"center"}}>
             <Flag country={p.country}/><Badge text={p.priority} type="priority"/><Badge text={p.procurementStatus} type="status"/>
             {p._overrideMeta&&<OverrideBadge/>}
@@ -1246,6 +1388,11 @@ function App(){
         if(ra.ok){let o=null;try{o=await ra.json();}catch(e){}const c=checkAliases(o);if(c.cfg)ALIASES=c.cfg;else ALIASES_NOTE="aliases.json has an error, so no manual merges are applied. "+(o?c.errors.slice(0,3).join("; "):"It is not valid JSON")+".";}
         else if(ra.status!==404)ALIASES_NOTE="aliases.json could not be loaded (HTTP "+ra.status+"), so no manual merges are applied.";
       }catch(e){ALIASES_NOTE="aliases.json could not be loaded, so no manual merges are applied.";}
+      try{const rm=await fetch(MANUAL_URL+"?t="+Date.now(),{headers:{"Accept":"application/json"}}); // v17: projects added by hand
+        if(rm.ok){let o=null;try{o=await rm.json();}catch(e){}const c=checkManual(o);if(c.cfg)MANUAL=c.cfg;else MANUAL_NOTE="manual-projects.json has an error, so the projects you added are not shown. "+(o?c.errors.slice(0,3).join("; "):"It is not valid JSON")+".";}
+        else if(rm.status!==404)MANUAL_NOTE="manual-projects.json could not be loaded (HTTP "+rm.status+").";
+      }catch(e){MANUAL_NOTE="manual-projects.json could not be loaded.";}
+      const manualRecs=(MANUAL.projects||[]).map(manualRecord);
       // Heartbeat: every scan run (even one that finds nothing new) rewrites last-scan.json.
       let fileScan=null;
       try{const r2=await fetch(LASTSCAN_URL+"?t="+Date.now(),{headers:{"Accept":"application/json"}});if(r2.ok){const d2=await r2.json();if(d2.lastScan)fileScan=d2.lastScan;}}catch(e){}
@@ -1274,7 +1421,7 @@ function App(){
           setLastScan(fileScan);setScanType("nochange");
         }
       }catch(e){if(fileScan)setLastScan(fileScan);}
-      const deduped=applyAliases(dedupeProjects(cur),ALIASES);
+      const deduped=applyAliases([...dedupeProjects(cur),...manualRecs],ALIASES);
       // Migrate saved pins/overrides/contacts onto canonical names (fixes pins orphaned by renames/duplicates).
       try{
         const canon=new Map(deduped.map(p=>[keyOf(p.projectName),(p.projectName||"").toLowerCase()]));
@@ -1293,7 +1440,13 @@ function App(){
         }
         setPins(rp.out);setOverrides(ro.out);setBdData(rb.out);setSugData(rs.out);setOrphanPins(rp.orphans);
       }catch(e){}
-      setProjects(applyStatusChecks(computeChangeStatus(deduped,applyAliases(dedupeProjects(prev),ALIASES)),checks).map(p=>{const s=mpScore(p);return {...p,_score:s,_scanPriority:p.priority||"",priority:p.priority||tierOf(s)};}));
+      const finalList=applyStatusChecks(computeChangeStatus(deduped,applyAliases([...dedupeProjects(prev),...manualRecs],ALIASES)),checks).map(p=>{const s=mpScore(p);return {...p,_score:s,_scanPriority:p.priority||"",priority:p.priority||tierOf(s)};});
+      // v17: a project you added that looks like another one is flagged on both records
+      finalList.filter(p=>p._manual).forEach(p=>dupCandidates(p,finalList,ALIASES.notSame,3).forEach(d=>{
+        p._possibleDups=[...(p._possibleDups||[]),{name:d.p.projectName,why:d.why}];
+        if(!(d.p._possibleDups||[]).some(x=>x.name===p.projectName))d.p._possibleDups=[...(d.p._possibleDups||[]),{name:p.projectName,why:d.why}];
+      }));
+      setProjects(finalList);
       setLoading(false);
     })();
   },[]);
@@ -1322,6 +1475,7 @@ function App(){
   function importSug(obj){const no={...sugData};let added=0;Object.keys(obj||{}).forEach(function(kk){const key=canonName(kk);const inc=Array.isArray(obj[kk])?obj[kk]:[];const cur=no[key]?no[key].slice():[];inc.forEach(function(c){if(!c||(!c.name&&!c.company))return;var dup=cur.some(function(x){return (x.name||"").toLowerCase()===(c.name||"").toLowerCase()&&(x.company||"").toLowerCase()===(c.company||"").toLowerCase();});if(!dup){cur.push(c);added++;}});if(cur.length)no[key]=cur;});setSugData(no);try{localStorage.setItem(SUG_KEY,JSON.stringify(no));}catch(e){}return added;}
   function clearStatusOverride(projectName){const k=(projectName||"").toLowerCase();const no={...overrides};delete no[k];saveOverrides(no);}
   const [restoreN,setRestoreN]=useState(0);
+  const [addOpen,setAddOpen]=useState(false); // v17
   function exportBackup(){
     const data={version:1,exported:new Date().toISOString(),pins,overrides,bdData,sugData,views:userViews};
     const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});
@@ -1605,8 +1759,10 @@ function App(){
                 <span style={{color:C.updatedColor}}>↻ updated</span>
                 <span style={{color:"#9a9a9a"}}>✎ overridden</span>
                 <span><span style={{display:"inline-block",width:"7px",height:"7px",borderRadius:"50%",background:"#ff5555",verticalAlign:"middle"}}></span> low conf — verify</span>
-                <button onClick={()=>exportCSV(displayed)} title="Download the currently filtered rows as CSV (opens in Excel)" style={{marginLeft:"auto",background:"#1a1a1a",color:C.yellow,border:"1px solid "+C.yellow,padding:"4px 12px",fontFamily:F,fontSize:"12px",fontWeight:"bold",cursor:"pointer",letterSpacing:"0.2px"}}>⬇ Export CSV ({displayed.length})</button>
+                <button onClick={()=>setAddOpen(o=>!o)} title="Add a project the scan did not find" style={{marginLeft:"auto",background:addOpen?C.yellow:"#1a1a1a",color:addOpen?C.black:C.yellow,border:"1px solid "+C.yellow,padding:"4px 12px",fontFamily:F,fontSize:"12px",fontWeight:"bold",cursor:"pointer",letterSpacing:"0.2px"}}>+ Add project</button>
+                <button onClick={()=>exportCSV(displayed)} title="Download the currently filtered rows as CSV (opens in Excel)" style={{background:"#1a1a1a",color:C.yellow,border:"1px solid "+C.yellow,padding:"4px 12px",fontFamily:F,fontSize:"12px",fontWeight:"bold",cursor:"pointer",letterSpacing:"0.2px"}}>⬇ Export CSV ({displayed.length})</button>
               </div>
+              {addOpen&&<div style={{marginBottom:"16px"}}><Panel title="Add a project" sub="For projects the weekly scan has not found. It is published as manual-projects.json and shows with a MANUAL tag.">{MANUAL_NOTE&&<div style={{color:"#ff8a8a",fontSize:"13px",marginBottom:"8px"}}>{MANUAL_NOTE}</div>}<ManualProjectForm all={withPins} onClose={()=>setAddOpen(false)}/></Panel></div>}
               <div style={{overflowX:"auto"}}>
                 <table style={{width:"100%",borderCollapse:"collapse",minWidth:"980px",tableLayout:"fixed"}}>
                   <thead><tr>
@@ -1630,7 +1786,7 @@ function App(){
                           <td onClick={open} style={TD({color:C.white,fontWeight:"bold",whiteSpace:"normal",overflowWrap:"break-word"})}>
                             <div style={{display:"flex",alignItems:"center",gap:"6px",flexWrap:"wrap"}}>
                               <PinButton p={p} onToggle={pinToggle}/>
-                              <Flag country={p.country}/><span style={{fontSize:"13px"}} title={(p._dupNames||[]).length?"Also listed by the scan as: "+p._dupNames.join(" · "):undefined}>{p.projectName}</span>{isDataCentre(p)&&<DCBadge/>}<ChangeBadge status={p._changeStatus}/>
+                              <Flag country={p.country}/><span style={{fontSize:"13px"}} title={(p._dupNames||[]).length?"Also listed by the scan as: "+p._dupNames.join(" · "):undefined}>{p.projectName}</span>{isDataCentre(p)&&<DCBadge/>}<ChangeBadge status={p._changeStatus}/>{p._manual&&<ManualBadge/>}{(p._possibleDups||[]).length>0&&<DupBadge/>}
                             </div>
                           </td>
                           <td onClick={open} title={"MP relevance: asset fit ("+groupMax(SCORING,"asset")+") + procurement window ("+groupMax(SCORING,"window")+") + status ("+groupMax(SCORING,"status")+"). Open the project to see how it adds up."} style={TD({whiteSpace:"nowrap"})}><ScoreBar score={p._score}/></td>
